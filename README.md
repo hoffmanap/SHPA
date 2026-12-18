@@ -68,7 +68,7 @@ Added to test whether steep ground limits off-street parking.
 ## 💻 Tech Stack & Performance
 
 * **Frontend Interface:** Pure HTML5, Tailwind CSS framework.
-* **Mapping API:** Leaflet.js (utilizing desaturated CartoDB Light vector tile layers for emphasis on property features).
+* **Mapping API:** Leaflet.js with keyless basemaps (OpenStreetMap, desaturated so parcel colors dominate; optional Esri aerial imagery and light gray), switchable from the map's layer control.
 * **Data Aggregation Engine:** Chart.js for canvas-rendered relational data matrices.
 * **Data Footprint:** Optimized and minified GeoJSON geometry records baked directly into the document container to bypass asynchronous CORS request blockers, ensuring ultra-fast load times when hosted as static pages.
 
