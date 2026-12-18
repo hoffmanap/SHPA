@@ -19,7 +19,7 @@
         #map { flex-grow: 1; height: 100%; min-height: 200px; z-index: 1; position: relative;}
         
         #charts-panel { height: 230px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; padding: 10px; gap: 10px; }
-        .chart-box { flex: 1; background: white; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; align-items: center; }
+        .chart-box { flex: 1; min-width: 0; background: white; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; align-items: center; }
         .chart-wrapper { position: relative; height: 100%; width: 100%; min-height: 0; }
         
         .filter-group { margin-bottom: 0.2rem; }
@@ -28,6 +28,10 @@
         .decade-btn.inactive { background-color: #e2e8f0; color: #475569; border-color: #cbd5e1; }
         
         h1, h2, h3, .font-bold { font-weight: 700; }
+
+        /* contour elevation labels */
+        .contour-label span { display: inline-block; transform: translate(-50%, -50%); font-size: 10px; font-weight: 700; color: #3b2a14; white-space: nowrap;
+            text-shadow: -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff, 0 0 3px #fff; }
     </style>
 </head>
 <body>
@@ -49,6 +53,7 @@
             </div>
             <div class="w-full bg-slate-700 h-1.5 rounded-full mb-1"><div id="yield-bar" class="bg-emerald-400 h-1.5 rounded-full" style="width: 0%"></div></div>
             <p id="yield-text" class="text-[11px] text-indigo-200">Isolating 0 lots out of 0</p>
+            <p id="terrain-kpi" class="text-[11px] text-indigo-300 mt-1"></p>
         </div>
 
         <div class="filter-group bg-slate-200 p-2 rounded border border-slate-300 mt-1">
@@ -56,9 +61,21 @@
             <select id="map-color-mode" class="w-full p-1 border border-gray-300 rounded text-xs font-bold" onchange="applyFilters()">
                 <option value="parking">Color by Off-Street Parking Status</option>
                 <option value="elevation">Color by Parcel Elevation Delta</option>
+                <option value="slope">Color by Mean Parcel Slope (LiDAR)</option>
             </select>
         </div>
         
+        <div class="filter-group bg-amber-50 p-2 rounded border border-amber-200 mt-1">
+            <label class="block text-[11px] font-bold text-gray-800 mb-1 uppercase">Terrain Layer (LiDAR Contours)</label>
+            <select id="contour-mode" class="w-full p-1 border border-gray-300 rounded text-xs" onchange="onContourControlChange()">
+                <option value="all">1-ft contours (5-ft index emphasized)</option>
+                <option value="index">5-ft index contours only</option>
+                <option value="off">Off</option>
+            </select>
+            <label class="flex items-center gap-1 mt-1 text-[11px] text-gray-700"><input type="checkbox" id="contour-labels" checked onchange="onContourControlChange()"> Label index contours (zoom 17+)</label>
+            <p class="text-[10px] text-gray-500 mt-1 leading-tight">USGS 3DEP 1 m bare-earth LiDAR, clipped to the parcel footprint. Contours show terrain, so the parcel filters below do not change them.</p>
+        </div>
+
         <div class="flex justify-between items-center border-b border-gray-300 pb-1 mt-1">
             <h2 class="text-[11px] font-bold uppercase tracking-wide text-gray-800">Variable Modifiers</h2>
             <button onclick="resetFilters()" class="text-[11px] text-blue-600 font-bold hover:underline">Reset All Filters</button>
@@ -78,6 +95,21 @@
                 <option value="6-10">6 - 10 ft (Steep Grade)</option>
                 <option value="10-999">10+ ft (Extreme Grade)</option>
             </select>
+        </div>
+
+        <div class="flex gap-2 filter-group">
+            <div class="w-1/2">
+                <label class="block text-[11px] font-bold text-gray-600 mb-1 uppercase" title="Mean ground slope inside the parcel, from the 1 m LiDAR DEM">Parcel Slope</label>
+                <select id="filter-slope" class="w-full p-1 border border-gray-300 rounded text-xs" onchange="applyFilters()">
+                    <option value="">All</option><option value="0-5">0 - 5%</option><option value="5-8">5 - 8%</option><option value="8-12">8 - 12%</option><option value="12-16">12 - 16%</option><option value="16-999">16%+</option>
+                </select>
+            </div>
+            <div class="w-1/2">
+                <label class="block text-[11px] font-bold text-gray-600 mb-1 uppercase" title="Mean ground slope in the 8 m strip just outside the lot (street, sidewalk, alley)">Street-Strip Slope</label>
+                <select id="filter-rowslope" class="w-full p-1 border border-gray-300 rounded text-xs" onchange="applyFilters()">
+                    <option value="">All</option><option value="0-5">0 - 5%</option><option value="5-8">5 - 8%</option><option value="8-12">8 - 12%</option><option value="12-16">12 - 16%</option><option value="16-999">16%+</option>
+                </select>
+            </div>
         </div>
 
         <div class="filter-group mt-1">
@@ -100,6 +132,19 @@
     <div id="main-view">
         <div id="map"></div>
         <div id="charts-panel">
+            <div class="chart-box">
+                <div class="flex items-center justify-between w-full mb-1 gap-1">
+                    <h3 class="text-[11px] font-bold text-gray-800 uppercase tracking-wider">Parking Rate by Terrain</h3>
+                    <select id="terrain-metric" class="text-[10px] border border-gray-300 rounded px-1 py-0.5" onchange="updateTerrainChart(lastFiltered)">
+                        <option value="slope_pct">Parcel slope</option>
+                        <option value="row_slope_pct">Street-strip slope</option>
+                        <option value="lot_above_row_ft">Lot vs. street</option>
+                        <option value="relief_ft">Parcel relief</option>
+                        <option value="elev_ft">Elevation</option>
+                    </select>
+                </div>
+                <div class="chart-wrapper"><canvas id="chart-terrain"></canvas></div>
+            </div>
             <div class="chart-box">
                 <h3 class="text-[11px] font-bold text-gray-800 uppercase tracking-wider mb-1">Parcel Share by Elevation Delta</h3>
                 <div class="chart-wrapper"><canvas id="chart-slope"></canvas></div>
@@ -130,7 +175,7 @@
     };
 
     let map, geojsonData, geojsonLayer;
-    let charts = { slope: null, timeline: null, typologies: null };
+    let charts = { terrain: null, slope: null, timeline: null, typologies: null };
     let activeDecades = new Set();
     let chartFilterTypology = null; 
     let legendControl = null;
@@ -153,6 +198,7 @@
             if (!response.ok) throw new Error(`HTTP Error: ${response.status} - Could not find sunsetparking.GEOjson. Check the file name and path.`);
             
             geojsonData = await response.json();
+            await loadTerrain();
             
             initCharts();
             populateFilters();
@@ -219,6 +265,15 @@
                     <div class="flex items-center"><span class="inline-block w-3 h-3 bg-[#10b981] opacity-80 border border-gray-400 mr-2"></span> Present</div>
                     <div class="flex items-center mt-1"><span class="inline-block w-3 h-3 bg-[#ef4444] opacity-80 border border-gray-400 mr-2"></span> None</div>
                 `;
+            } else if (mode === 'slope') {
+                div.innerHTML = `
+                    <div class="mb-1 border-b pb-1">Mean Parcel Slope (LiDAR)</div>
+                    <div class="flex items-center"><span class="inline-block w-3 h-3 bg-[#eff6ff] opacity-80 border border-gray-400 mr-2"></span> 0 - 5%</div>
+                    <div class="flex items-center mt-1"><span class="inline-block w-3 h-3 bg-[#bfdbfe] opacity-80 border border-gray-400 mr-2"></span> 5 - 8%</div>
+                    <div class="flex items-center mt-1"><span class="inline-block w-3 h-3 bg-[#60a5fa] opacity-80 border border-gray-400 mr-2"></span> 8 - 12%</div>
+                    <div class="flex items-center mt-1"><span class="inline-block w-3 h-3 bg-[#2563eb] opacity-80 border border-gray-400 mr-2"></span> 12 - 16%</div>
+                    <div class="flex items-center mt-1"><span class="inline-block w-3 h-3 bg-[#1e3a8a] opacity-80 border border-gray-400 mr-2"></span> 16%+</div>
+                `;
             } else {
                 div.innerHTML = `
                     <div class="mb-1 border-b pb-1">Elevation Delta (Slope)</div>
@@ -240,6 +295,8 @@
         const curbcutFilter = document.getElementById('filter-curbcut').value;
         const deltaFilter = document.getElementById('filter-delta').value;
         const useFilter = document.getElementById('filter-use').value;
+        const slopeFilter = document.getElementById('filter-slope').value;
+        const rowSlopeFilter = document.getElementById('filter-rowslope').value;
 
         const filteredFeatures = geojsonData.features.filter(f => {
             const p = f.properties;
@@ -248,6 +305,8 @@
             if (curbcutFilter && p[PROPERTY_KEYS.curbCut] !== curbcutFilter) return false;
             if (useFilter && p[PROPERTY_KEYS.useDesc] !== useFilter) return false;
             if (chartFilterTypology && p[PROPERTY_KEYS.typology] !== chartFilterTypology) return false;
+            if (!passesBin(topoOf(p).slope_pct, slopeFilter)) return false;
+            if (!passesBin(topoOf(p).row_slope_pct, rowSlopeFilter)) return false;
 
             if (activeDecades.size > 0) {
                 const year = parseInt(p[PROPERTY_KEYS.yearBuilt]);
@@ -257,9 +316,8 @@
             }
 
             if (deltaFilter) {
-                const high = parseFloat(p[PROPERTY_KEYS.highElev]) || 0;
-                const low = parseFloat(p[PROPERTY_KEYS.lowElev]) || 0;
-                const diff = high - low;
+                const diff = deltaFt(p);
+                if (diff === null) return false;
                 
                 if (deltaFilter === "0-3" && diff > 3) return false;
                 if (deltaFilter === "3-6" && (diff <= 3 || diff > 6)) return false;
@@ -288,24 +346,29 @@
                     const offVal = f.properties[PROPERTY_KEYS.offStreet] ? f.properties[PROPERTY_KEYS.offStreet].toString().trim().toLowerCase() : '';
                     const hasParking = offVal === 'yes' || offVal === 'y' || offVal === 'true';
                     currentFillColor = hasParking ? '#10b981' : '#ef4444';
+                } else if (mode === 'slope') {
+                    currentFillColor = getSlopeColor(topoOf(f.properties).slope_pct);
                 } else {
-                    const high = parseFloat(f.properties[PROPERTY_KEYS.highElev]) || 0;
-                    const low = parseFloat(f.properties[PROPERTY_KEYS.lowElev]) || 0;
-                    currentFillColor = getElevationColor(high - low);
+                    const d = deltaFt(f.properties);
+                    currentFillColor = d === null ? '#cccccc' : getElevationColor(d);
                 }
 
                 return { fillColor: currentFillColor, color: '#334155', weight: 1, fillOpacity: 0.75 };
             },
             onEachFeature: (f, l) => {
-                const high = parseFloat(f.properties[PROPERTY_KEYS.highElev]) || 0;
-                const low = parseFloat(f.properties[PROPERTY_KEYS.lowElev]) || 0;
-                const elevationDiff = (high - low).toFixed(1);
+                const d = deltaFt(f.properties);
+                const elevationDiff = d === null ? 'N/A' : d.toFixed(1) + ' ft';
+                const tp = topoOf(f.properties);
 
                 l.bindPopup(`
                     <div class="text-xs font-sans">
                         <strong class="text-sm">${f.properties[PROPERTY_KEYS.address] || 'No Address'}</strong><br>
                         <hr class="my-1">
-                        <b>Elevation Delta:</b> ${elevationDiff} ft<br>
+                        <b>Elevation Delta:</b> ${elevationDiff}<br>
+                        <b>Parcel Slope (LiDAR):</b> ${fmtTopo(tp.slope_pct, '%')}<br>
+                        <b>Street-Strip Slope:</b> ${fmtTopo(tp.row_slope_pct, '%')}<br>
+                        <b>Lot vs. Street:</b> ${fmtLotVsStreet(tp.lot_above_row_ft)}<br>
+                        <b>Off-Street Parking:</b> ${isParking(f.properties) ? 'Yes' : 'No'} &bull; <b>Curb Cut:</b> ${f.properties[PROPERTY_KEYS.curbCut] || 'N/A'}<br>
                         <b>Year Built:</b> ${f.properties[PROPERTY_KEYS.yearBuilt] || 'N/A'}<br>
                         <b>Use:</b> ${f.properties[PROPERTY_KEYS.useDesc] || 'N/A'}<br>
                         <b>Parking Type:</b> ${f.properties[PROPERTY_KEYS.typology] || 'None'}
@@ -341,6 +404,14 @@
         document.getElementById('yield-bar').style.width = `${rate}%`;
         document.getElementById('yield-text').textContent = `Isolating ${total} lots from dataset`;
         document.getElementById('scope-badge').textContent = `Scope: ${total} Parcels`;
+
+        const meanOf = key => {
+            const v = features.map(f => topoOf(f.properties)[key]).filter(x => x !== null && x !== undefined);
+            return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+        };
+        const ms = meanOf('slope_pct'), mr = meanOf('row_slope_pct');
+        document.getElementById('terrain-kpi').textContent = (ms === null) ? '' :
+            `Avg parcel slope ${ms.toFixed(1)}%` + (mr === null ? '' : ` \u00b7 street-strip slope ${mr.toFixed(1)}%`);
     }
 
     // Updated tooltips to handle multi-dataset charts (Timeline)
@@ -359,6 +430,8 @@
         Chart.defaults.font.family = "'Tw Cen MT', 'Century Gothic', sans-serif";
         Chart.defaults.font.size = 11;
         
+        initTerrainChart();
+
         // Slope Chart
         charts.slope = new Chart(document.getElementById('chart-slope').getContext('2d'), {
             type: 'bar',
@@ -367,7 +440,7 @@
                 indexAxis: 'y', responsive: true, maintainAspectRatio: false, 
                 plugins: { legend: { display: false }, tooltip: percentageTooltip }, 
                 scales: { 
-                    x: { max: 100, title: { display: true, text: '% of Filtered Parcels', font: {weight: 'bold'} }, ticks: { callback: v => v + '%' } }
+                    x: { max: 100, title: { display: true, text: '% of Parcels with Elevation Data', font: {weight: 'bold'} }, ticks: { callback: v => v + '%' } }
                 },
                 onClick: (e, activeEls) => {
                     if(activeEls.length > 0) {
@@ -434,16 +507,15 @@
         // 1. Elevation Aggregation
         let slopeCounts = [0, 0, 0, 0];
         features.forEach(f => {
-            const high = parseFloat(f.properties[PROPERTY_KEYS.highElev]) || 0;
-            const low = parseFloat(f.properties[PROPERTY_KEYS.lowElev]) || 0;
-            const diff = high - low;
+            const diff = deltaFt(f.properties);
+            if (diff === null) return;
             if (diff <= 3) slopeCounts[0]++;
             else if (diff <= 6) slopeCounts[1]++;
             else if (diff <= 10) slopeCounts[2]++;
             else slopeCounts[3]++;
         });
         charts.slope.data.datasets[0].countsArray = slopeCounts;
-        charts.slope.data.datasets[0].data = slopeCounts.map(c => (c / total) * 100);
+        charts.slope.data.datasets[0].data = slopeCounts.map(c => (c / (slopeCounts.reduce((a, b) => a + b, 0) || 1)) * 100);
         charts.slope.update();
 
         // 2. Timeline Aggregation (Split by Parking)
@@ -490,12 +562,214 @@
         charts.typologies.data.labels = sortedTypes;
         charts.typologies.data.datasets[0].data = typeCounts.map(c => (c / total) * 100);
         charts.typologies.update();
+
+        // 4. Terrain vs. parking
+        updateTerrainChart(features);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Terrain: LiDAR-derived layers and metrics (generated by build_topography.py)
+    // NOTE: highest/lowest_parcel_elevation in the parcel file are stored in METERS.
+    //       Everything LiDAR-derived below is in feet / percent.
+    // ─────────────────────────────────────────────────────────────────────────
+    const M_TO_FT = 3.28084;
+    let topoById = {}, contourData = null, contourLayer = null, contourRenderer = null;
+    let contourLabelMarkers = [], contourLabelLayer = null, lastFiltered = [];
+
+    const TERRAIN_METRICS = {
+        slope_pct:        { labels: ['0-5%', '5-8%', '8-12%', '12-16%', '16%+'], edges: [-Infinity, 5, 8, 12, 16, Infinity] },
+        row_slope_pct:    { labels: ['0-5%', '5-8%', '8-12%', '12-16%', '16%+'], edges: [-Infinity, 5, 8, 12, 16, Infinity] },
+        lot_above_row_ft: { labels: ['Below street', 'Level (±1 ft)', '1-3 ft above', '3+ ft above'], edges: [-Infinity, -1, 1, 3, Infinity] },
+        relief_ft:        { labels: ['0-4 ft', '4-8 ft', '8-12 ft', '12+ ft'], edges: [-Infinity, 4, 8, 12, Infinity] },
+        elev_ft:          { labels: ['<3,780', '3,780-3,810', '3,810-3,840', '3,840-3,870', '3,870+'], edges: [-Infinity, 3780, 3810, 3840, 3870, Infinity] }
+    };
+
+    function topoOf(p) { return (p && p._topo) || {}; }
+
+    function isParking(p) {
+        const v = p[PROPERTY_KEYS.offStreet] ? p[PROPERTY_KEYS.offStreet].toString().trim().toLowerCase() : '';
+        return v === 'yes' || v === 'y' || v === 'true';
+    }
+
+    // Parcel elevation delta in FEET (source attributes are meters). null when the parcel has no elevation data.
+    function deltaFt(p) {
+        const hi = parseFloat(p[PROPERTY_KEYS.highElev]), lo = parseFloat(p[PROPERTY_KEYS.lowElev]);
+        return (isFinite(hi) && isFinite(lo)) ? (hi - lo) * M_TO_FT : null;
+    }
+
+    function passesBin(val, filter) {
+        if (!filter) return true;
+        if (val === null || val === undefined) return false;
+        const [lo, hi] = filter.split('-').map(Number);
+        return val >= lo && val < hi;
+    }
+
+    function fmtTopo(v, unit) { return (v === null || v === undefined) ? 'N/A' : v.toFixed(1) + unit; }
+
+    function fmtLotVsStreet(v) {
+        if (v === null || v === undefined) return 'N/A';
+        return `${Math.abs(v).toFixed(1)} ft ${v >= 0 ? 'above' : 'below'} street`;
+    }
+
+    function getSlopeColor(s) {
+        if (s === null || s === undefined) return '#cccccc';
+        return s >= 16 ? '#1e3a8a' : s >= 12 ? '#2563eb' : s >= 8 ? '#60a5fa' : s >= 5 ? '#bfdbfe' : '#eff6ff';
+    }
+
+    async function loadTerrain() {
+        try {
+            const getJson = async name => {
+                const r = await fetch('./' + name + '?v=' + new Date().getTime());
+                if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
+                return r.json();
+            };
+            const [topo, contours] = await Promise.all([getJson('parcel_topography.json'), getJson('contours_1ft.geojson')]);
+            topoById = topo;
+            contourData = contours;
+            geojsonData.features.forEach(f => { f.properties._topo = topoById[String(f.properties.OBJECTID)] || null; });
+        } catch (e) {
+            console.warn('Terrain layers unavailable:', e);
+            document.getElementById('contour-mode').disabled = true;
+            return;
+        }
+
+        map.createPane('contours');
+        map.getPane('contours').style.zIndex = 450;
+        map.getPane('contours').style.pointerEvents = 'none';
+        map.createPane('contourLabels');
+        map.getPane('contourLabels').style.zIndex = 460;
+        map.getPane('contourLabels').style.pointerEvents = 'none';
+        contourRenderer = L.canvas({ pane: 'contours' });
+        map.attributionControl.addAttribution('Contours: USGS 3DEP 1 m LiDAR');
+
+        buildContourLabelMarkers();
+        map.on('zoomend', updateContourLabels);
+        buildContours();
+    }
+
+    function buildContours() {
+        if (contourLayer) { map.removeLayer(contourLayer); contourLayer = null; }
+        if (!contourData) return;
+        const mode = document.getElementById('contour-mode').value;
+        if (mode !== 'off') {
+            contourLayer = L.geoJSON(contourData, {
+                pane: 'contours', renderer: contourRenderer, interactive: false,
+                filter: f => mode === 'all' || f.properties.index,
+                style: f => f.properties.index
+                    ? { color: '#3b2a14', weight: 1.5, opacity: 0.9 }
+                    : { color: '#6b4a1f', weight: 0.7, opacity: 0.5 }
+            }).addTo(map);
+        }
+        updateContourLabels();
+    }
+
+    function onContourControlChange() { buildContours(); }
+
+    // One label per ~250 m of each index contour (skips short fragments)
+    function buildContourLabelMarkers() {
+        contourLabelMarkers = [];
+        const mPerDegLat = 111320;
+        contourData.features.forEach(f => {
+            if (!f.properties.index) return;
+            f.geometry.coordinates.forEach(line => {
+                const mPerDegLng = mPerDegLat * Math.cos(line[0][1] * Math.PI / 180);
+                const cum = [0];
+                for (let i = 1; i < line.length; i++) {
+                    cum.push(cum[i - 1] + Math.hypot((line[i][0] - line[i - 1][0]) * mPerDegLng, (line[i][1] - line[i - 1][1]) * mPerDegLat));
+                }
+                const total = cum[cum.length - 1];
+                if (total < 70) return;
+                const n = Math.max(1, Math.floor(total / 250));
+                for (let k = 0; k < n; k++) {
+                    const target = ((k + 0.5) / n) * total;
+                    const j = cum.findIndex(s => s >= target);
+                    contourLabelMarkers.push(L.marker([line[j][1], line[j][0]], {
+                        pane: 'contourLabels', interactive: false, keyboard: false,
+                        icon: L.divIcon({ className: 'contour-label', html: '<span>' + f.properties.ft.toLocaleString('en-US') + '</span>', iconSize: [0, 0] })
+                    }));
+                }
+            });
+        });
+    }
+
+    function updateContourLabels() {
+        const want = contourData
+            && document.getElementById('contour-labels').checked
+            && document.getElementById('contour-mode').value !== 'off'
+            && map.getZoom() >= 17;
+        if (!want) {
+            if (contourLabelLayer) { map.removeLayer(contourLabelLayer); contourLabelLayer = null; }
+            return;
+        }
+        if (!contourLabelLayer) contourLabelLayer = L.layerGroup(contourLabelMarkers).addTo(map);
+    }
+
+    function initTerrainChart() {
+        charts.terrain = new Chart(document.getElementById('chart-terrain').getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: [],
+                datasets: [
+                    { type: 'bar', label: 'Has off-street parking', data: [], backgroundColor: '#10b981', hoverBackgroundColor: '#059669' },
+                    { type: 'line', label: 'All parcels in view', data: [], borderColor: '#475569', borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, fill: false }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: true, position: 'top', labels: { boxWidth: 8, font: { size: 9 } } },
+                    tooltip: {
+                        callbacks: {
+                            label: ctx => {
+                                if (ctx.dataset.type === 'line') return ` All parcels in view: ${ctx.raw.toFixed(1)}%`;
+                                const ds = ctx.dataset;
+                                return ` ${ctx.raw.toFixed(1)}% (${ds.withCounts[ctx.dataIndex]} of ${ds.totalCounts[ctx.dataIndex]} parcels)`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: { min: 0, max: 100, title: { display: true, text: '% with Off-Street Parking', font: { weight: 'bold' } }, ticks: { callback: v => v + '%' } },
+                    x: { ticks: { font: { size: 9 } } }
+                }
+            }
+        });
+    }
+
+    // Parking rate WITHIN each terrain bin (not share of all parcels). Faded bars = fewer than 10 parcels.
+    function updateTerrainChart(features) {
+        lastFiltered = features || [];
+        if (!charts.terrain) return;
+        const key = document.getElementById('terrain-metric').value;
+        const M = TERRAIN_METRICS[key];
+        const n = M.labels.length;
+        const tot = Array(n).fill(0), yes = Array(n).fill(0);
+        let allTot = 0, allYes = 0;
+        lastFiltered.forEach(f => {
+            const v = topoOf(f.properties)[key];
+            if (v === null || v === undefined) return;
+            const i = M.edges.findIndex((e, idx) => v >= e && v < M.edges[idx + 1]);
+            if (i < 0) return;
+            tot[i]++; allTot++;
+            if (isParking(f.properties)) { yes[i]++; allYes++; }
+        });
+        const rate = tot.map((t, i) => t ? (yes[i] / t) * 100 : null);
+        const bar = charts.terrain.data.datasets[0];
+        bar.data = rate;
+        bar.withCounts = yes;
+        bar.totalCounts = tot;
+        bar.backgroundColor = tot.map(t => t < 10 ? '#a7f3d0' : '#10b981');
+        charts.terrain.data.labels = M.labels.map((l, i) => [l, 'n=' + tot[i]]);
+        charts.terrain.data.datasets[1].data = Array(n).fill(allTot ? (allYes / allTot) * 100 : 0);
+        charts.terrain.update();
     }
 
     function resetFilters() {
         document.getElementById('filter-zoning').value = '';
         document.getElementById('filter-curbcut').value = '';
         document.getElementById('filter-delta').value = '';
+        document.getElementById('filter-slope').value = '';
+        document.getElementById('filter-rowslope').value = '';
         document.getElementById('filter-use').value = '';
         document.getElementById('map-color-mode').value = 'parking';
         

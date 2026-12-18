@@ -48,6 +48,23 @@ The underlying spatial layer parses the following specific schema metrics extrac
 
 ---
 
+## ⛰️ Terrain Layer & Topography Metrics
+
+Added to test whether steep ground limits off-street parking.
+
+* **1-ft contour layer** (`contours_1ft.geojson`): generated from the USGS 3DEP 1 m bare-earth LiDAR DEM (2014 Rio Grande / Fort Bliss project, tile `x35y352`), lightly smoothed (2 m Gaussian) and clipped to the parcel footprint. The footprint is the union of all parcels with street/alley gaps closed (25 m), so contours also run through the rights-of-way. 5-ft index contours are drawn heavier and labeled at zoom 17+. Use the **Terrain Layer** control to show all contours, index contours only, or none. Contours are terrain, so the parcel filters do not affect them.
+* **Per-parcel LiDAR metrics** (`parcel_topography.json`, keyed by `OBJECTID`):
+    * `slope_pct`: mean ground slope inside the parcel.
+    * `relief_ft`: 98th minus 2nd percentile elevation inside the parcel.
+    * `row_slope_pct`: mean ground slope in the 8 m strip just outside the parcel that is not part of another parcel (street, sidewalk, alley). This is a proxy for frontage grade, and it blends street grade with cross-slope.
+    * `lot_above_row_ft`: lot-edge elevation minus adjacent street-edge elevation (positive = lot sits above the street).
+    * `elev_ft`: mean parcel elevation (NAVD88, feet).
+* **New dashboard controls:** Parcel Slope and Street-Strip Slope filters, a "Color by Mean Parcel Slope" map mode, and a **Parking Rate by Terrain** chart showing the share of parcels with off-street parking within each terrain bin (faded bars have fewer than 10 parcels).
+* **Rebuild:** `python build_topography.py path/to/DEM.tif` (needs numpy, scipy, scikit-image, shapely, pyproj, tifffile, imagecodecs).
+* **Units note:** `highest_parcel_elevation` / `lowest_parcel_elevation` in the parcel file are in **meters** (they match the DEM's mean elevation of ~1,163 m). The dashboard converts the elevation delta to feet before binning.
+
+---
+
 ## 💻 Tech Stack & Performance
 
 * **Frontend Interface:** Pure HTML5, Tailwind CSS framework.
