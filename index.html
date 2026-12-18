@@ -573,7 +573,7 @@
     //       Everything LiDAR-derived below is in feet / percent.
     // ─────────────────────────────────────────────────────────────────────────
     const M_TO_FT = 3.28084;
-    let topoById = {}, contourData = null, contourLayer = null, contourRenderer = null;
+    let topoById = {}, contourData = null, contourLayer = null, contourGroup = null, contourRenderer = null;
     let contourLabelMarkers = [], contourLabelLayer = null, lastFiltered = [];
 
     const TERRAIN_METRICS = {
@@ -640,6 +640,20 @@
         map.getPane('contourLabels').style.zIndex = 460;
         map.getPane('contourLabels').style.pointerEvents = 'none';
         contourRenderer = L.canvas({ pane: 'contours' });
+
+        // On-map toggle button. The group persists; buildContours() refills it.
+        contourGroup = L.layerGroup();
+        L.control.layers(null, { '1-ft contours': contourGroup }, { collapsed: false, position: 'topright' }).addTo(map);
+        map.on('overlayadd', e => {
+            if (e.layer !== contourGroup) return;
+            const sel = document.getElementById('contour-mode');
+            if (sel.value === 'off') { sel.value = 'all'; buildContours(); }
+        });
+        map.on('overlayremove', e => {
+            if (e.layer !== contourGroup) return;
+            document.getElementById('contour-mode').value = 'off';
+            updateContourLabels();
+        });
         map.attributionControl.addAttribution('Contours: USGS 3DEP 1 m LiDAR');
 
         buildContourLabelMarkers();
@@ -648,17 +662,22 @@
     }
 
     function buildContours() {
-        if (contourLayer) { map.removeLayer(contourLayer); contourLayer = null; }
         if (!contourData) return;
+        contourGroup.clearLayers();
+        contourLayer = null;
         const mode = document.getElementById('contour-mode').value;
-        if (mode !== 'off') {
+        if (mode === 'off') {
+            if (map.hasLayer(contourGroup)) map.removeLayer(contourGroup);
+        } else {
             contourLayer = L.geoJSON(contourData, {
                 pane: 'contours', renderer: contourRenderer, interactive: false,
                 filter: f => mode === 'all' || f.properties.index,
                 style: f => f.properties.index
                     ? { color: '#3b2a14', weight: 1.5, opacity: 0.9 }
                     : { color: '#6b4a1f', weight: 0.7, opacity: 0.5 }
-            }).addTo(map);
+            });
+            contourGroup.addLayer(contourLayer);
+            if (!map.hasLayer(contourGroup)) map.addLayer(contourGroup);
         }
         updateContourLabels();
     }
